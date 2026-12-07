@@ -47,12 +47,14 @@ Use `app-settings.example.json` as the checklist. It contains placeholders and K
 | `FUNCTIONS_WORKER_RUNTIME` | `node` |
 | `FUNCTIONS_EXTENSION_VERSION` | `~4`, where this setting applies to the existing hosting plan |
 | `DBX_WORKSPACE_HOST` | Customer Databricks hostname, without `https://` or a path |
-| `DBX_GENIE_AGENT_ID` | The Genie space ID approved for this X-Page |
+| `GENIE_AGENT_DIRECTORY_VIEW` | For the territory picker: `<catalog>.genie_access.my_genie_agents`, created by `pingid/ops/territory_agent_directory.py` |
+| `DBX_WAREHOUSE_ID` | For the territory picker: the SQL warehouse that runs the directory lookup; the service principal needs Can use on it |
+| `DBX_GENIE_AGENT_ID` | Only without the picker: the one Genie space every user opens. Never set it together with `GENIE_AGENT_DIRECTORY_VIEW` |
 | `DBX_SP_CLIENT_ID` | Databricks service principal application ID |
 | `DBX_SP_CLIENT_SECRET` | Key Vault reference to its **Databricks OAuth secret** |
-| `DBX_SP_OAUTH_SCOPE` | `genie` for the agreed Chat pilot |
+| `DBX_SP_OAUTH_SCOPE` | `genie sql` with the territory picker (the lookup is SQL); `genie` with one fixed Agent. The OAuth secret must allow read **and** write for these scopes: `all-apis` does, `all-apis:read` does not |
 | `DBX_SP_DISPLAY_NAME` | A descriptive service principal name |
-| `IDENTITY_CLAIM_NAME` | `sub`, the Ping claim containing the user's MUD ID |
+| `IDENTITY_CLAIM_NAME` | `email` for the territory picker (matched to Vault CRM `email__sys`); `sub`, the Ping claim containing the user's corporate user ID, otherwise |
 | `STATE_ENCRYPTION_SECRET` | Key Vault reference to a random secret of at least 32 bytes; keep it identical across app instances |
 | `BROKER_FUNCTION_AUTH_LEVEL` | `function`; Kong supplies the Function key |
 | `BROKER_FUNCTION_ROUTE_PREFIX` | Empty for a broker-only app; `veeva-genie` for the shared-app example below |
@@ -149,7 +151,7 @@ Test Research separately if required. Azure HTTP front ends impose request-durat
 
 In `pingid/public/xpage-config.js`, set **`authBrokerBaseUrl` to the Kong base URL** that fronts the deployed broker. For example, if the gateway exposes `https://gateway.example.com/genie/api/session`, the base URL is `https://gateway.example.com/genie`.
 
-The X-Page appends `/api/...`; do not append that API path again. Keep its workspace and Genie space IDs aligned with the Function App settings.
+The X-Page appends `/api/...`; do not append that API path again. Keep its workspace aligned with the Function App settings. The X-Page names no Genie space: the broker lists each user's Agents.
 
 If the uploaded X-Page already has this exact base URL, it does not need a rebuild. Otherwise, from `pingid/`, run `npm ci` and `npm run package:xpage`, upload `artifacts/vault-crm-genie-service-principal-xpage.zip` to the existing HTML Report, then sync and reopen it on the device.
 

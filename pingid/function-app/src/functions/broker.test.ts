@@ -71,7 +71,7 @@ test("forwards the Authorization header so the broker can reject a missing or ex
 test("forwards the request body to the Express app", async () => {
   const response = await forwardToBroker(new HttpRequest({
     method: "POST",
-    url: "https://broker.example.com/api/genie/chat/start",
+    url: "https://broker.example.com/api/agents/01f1b7b1764a1a04adc67a648599a233/chat/start",
     headers: { "content-type": "application/json" },
     body: { string: "{not json" },
   }));

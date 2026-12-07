@@ -48,8 +48,12 @@ export async function connectBroker(client: BrokerClient): Promise<BrokerSession
   return requestJson<BrokerSession>(client, "/api/session", { method: "POST" });
 }
 
-export async function startChat(client: BrokerClient, content: string): Promise<StartConversationResponse> {
-  return requestJson(client, "/api/genie/chat/start", {
+export async function startChat(
+  client: BrokerClient,
+  agentId: string,
+  content: string,
+): Promise<StartConversationResponse> {
+  return requestJson(client, `${agentPath(agentId)}/chat/start`, {
     method: "POST",
     body: JSON.stringify({ content, enableVisualization: true }),
   });
@@ -109,6 +113,7 @@ export async function getVisualization(
 
 export async function streamResearch(
   client: BrokerClient,
+  agentId: string,
   content: string,
   conversation: ConversationHandle | undefined,
   onEvent: (event: AgentStreamEvent) => void,
@@ -124,14 +129,14 @@ export async function streamResearch(
     // No progressive updates over the bridge: wait for the whole event stream,
     // then replay its events in order (including the broker.conversation
     // ticket event).
-    const response = await send(client, "/api/genie/agent/responses", options);
+    const response = await send(client, `${agentPath(agentId)}/research/responses`, options);
     if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
     if (response.status < 200 || response.status >= 300) throw responseError(response);
     for (const block of response.body.split(/\r?\n\r?\n/)) emitSseBlock(block, onEvent);
     return;
   }
 
-  const response = await fetchStream(client, "/api/genie/agent/responses", options, signal);
+  const response = await fetchStream(client, `${agentPath(agentId)}/research/responses`, options, signal);
   if (!response.body) throw new BrokerApiError(response.status, "request_failed");
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -239,8 +244,13 @@ function bridgeResponse(result: unknown): BrokerResponse {
   return { status, body: typeof value.data?.body === "string" ? value.data.body : "" };
 }
 
+function agentPath(agentId: string): string {
+  return `/api/agents/${encodeURIComponent(agentId)}`;
+}
+
+// Chat conversations are addressed under the Agent that started them.
 function conversationPath(conversation: ConversationHandle): string {
-  return `/api/genie/chat/conversations/${encodeURIComponent(conversation.id)}`;
+  return `${agentPath(conversation.agentId)}/chat/conversations/${encodeURIComponent(conversation.id)}`;
 }
 
 function attachmentPath(conversation: ConversationHandle, messageId: string, attachmentId: string): string {

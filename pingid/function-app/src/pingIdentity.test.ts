@@ -5,7 +5,7 @@ import { extractIdentity } from "./pingIdentity.js";
 
 const config: BrokerConfig = {
   workspaceHost: "workspace.example.com",
-  genieAgentId: "01f1b7b1764a1a04adc67a648599a233",
+  agentSource: { kind: "fixed", agentId: "01f1b7b1764a1a04adc67a648599a233" },
   identityClaimName: "sub",
   servicePrincipalClientId: "service-principal-client-id",
   servicePrincipalClientSecret: "service-principal-client-secret",
