@@ -163,6 +163,8 @@ function callerSummary(caller: CallerContext, current: BrokerConfig): Record<str
       displayName: caller.executionDisplayName,
     },
     dataScope: dataScope(caller, current),
+    // The X-Page links to Agents from this, so it needs no workspace config of its own.
+    workspaceUrl: workspaceUrl(current, ""),
   };
 }
 

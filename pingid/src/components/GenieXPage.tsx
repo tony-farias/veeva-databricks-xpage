@@ -410,6 +410,7 @@ export function GenieXPage() {
   const status = connectionStatus(phase, busy, mode);
   const readySession = phase === "ready" ? session : undefined;
   const agent = readySession?.agents.find((candidate) => candidate.id === agentId);
+  const agentWorkspaceUrl = agent ? genieWorkspaceUrl(readySession?.workspaceUrl, agent.id) : null;
 
   return (
     <main className="xpage">
@@ -439,7 +440,9 @@ export function GenieXPage() {
             {(readySession?.agents.length ?? 0) > 1 && (
               <button className="quiet-button switch-agent-button" type="button" onClick={switchAgent} disabled={busy}><SwitchIcon /> Switch agent</button>
             )}
-            <a className="quiet-button desktop-only" href={genieWorkspaceUrl(config, agent.id)} target="_blank" rel="noreferrer">Open in Databricks</a>
+            {agentWorkspaceUrl && (
+              <a className="quiet-button desktop-only" href={agentWorkspaceUrl} target="_blank" rel="noreferrer">Open in Databricks</a>
+            )}
             <button className="quiet-button new-chat-button" type="button" onClick={resetConversation} disabled={busy}><PlusIcon /> New chat</button>
           </div>
         )}

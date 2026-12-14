@@ -30,6 +30,8 @@ export interface BrokerSession {
   executionIdentity: ExecutionIdentity;
   dataScope: DataScope;
   agents: GenieAgent[];
+  // Base URL of the broker's workspace, for the "Open in Databricks" link.
+  workspaceUrl?: string;
 }
 
 // The broker binds each Genie conversation to the Agent and identity claim that

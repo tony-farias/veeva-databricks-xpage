@@ -93,9 +93,10 @@ test("connect lists the caller's Agents from the claim-scoped directory", async 
   const { base } = await brokerWithDirectory(context);
   const response = await fetch(`${base}/api/session`, { method: "POST", headers: { Authorization: repToken } });
   assert.equal(response.status, 200);
-  const body = await response.json() as { agents: unknown; dataScope: { identityClaim: string } };
+  const body = await response.json() as { agents: unknown; dataScope: { identityClaim: string }; workspaceUrl: string };
   assert.deepEqual(body.agents, [{ id: entitledAgent, title: "Territory Performance", description: null }]);
   assert.equal(body.dataScope.identityClaim, "rep.one@example.com");
+  assert.equal(body.workspaceUrl, "https://workspace.example.com");
 });
 
 test("a Genie call for an Agent outside the caller's territories is refused", async (context) => {

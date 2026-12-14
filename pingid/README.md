@@ -80,7 +80,7 @@ Nothing is hard-coded in source. There are two config files because there are tw
 
 | What to change | Browser — `public/xpage-config.js` | Broker — `.env` locally, or App Service / Function App settings |
 | --- | --- | --- |
-| Workspace | `workspaceHost`, `workspaceOrgId` | `DBX_WORKSPACE_HOST` |
+| Workspace | — | `DBX_WORKSPACE_HOST` (the broker reports it to the X-Page for the "Open in Databricks" link) |
 | Genie Agents each user may open | — | `GENIE_AGENT_DIRECTORY_VIEW` and `DBX_WAREHOUSE_ID` (the picker), or `DBX_GENIE_AGENT_ID` (one Agent for everyone); never both |
 | Kong route to the broker | `authBrokerBaseUrl` | — |
 | SSO provider for `getSSOAccessToken` | `ssoAuthIdentifier`, `ssoProviderName` | — |
@@ -88,7 +88,7 @@ Nothing is hard-coded in source. There are two config files because there are tw
 | Browser-caller origin allowlist (local `fetch` only) | — | `ALLOWED_PARENT_ORIGINS` |
 | Function key required (Azure Functions only) | — | `BROKER_FUNCTION_AUTH_LEVEL` (default `function`) |
 
-`workspaceHost` / `DBX_WORKSPACE_HOST` must match across the two files. The X-Page names no Agent: the broker lists the Agents each user may open, titled by their Genie spaces. Only the broker file holds secrets (`DBX_SP_CLIENT_SECRET`, and `STATE_ENCRYPTION_SECRET`, which signs conversation tickets); never place those in `public/xpage-config.js`.
+The X-Page names no workspace and no Agent, so nothing has to be kept in step across the two files: the broker reports its workspace and lists the Agents each user may open, titled by their Genie spaces. Only the broker file holds secrets (`DBX_SP_CLIENT_SECRET`, and `STATE_ENCRYPTION_SECRET`, which signs conversation tickets); never place those in `public/xpage-config.js`.
 
 ## Genie Agent picker by Veeva territory
 
