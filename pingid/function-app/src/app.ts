@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import { ipKeyGenerator, rateLimit } from "express-rate-limit";
+import { isAgentEntitled, resolveAgents } from "./agents.js";
 import type { BrokerConfig } from "./config.js";
 import {
   conversationTicketInjector,
@@ -59,30 +60,31 @@ export function createBrokerApp(config: BrokerConfig): Express {
 
   app.post("/api/session", sessionLimiter, (req, res) => connectCaller(req, res, config));
   app.get("/api/me", genieLimiter, (req, res) => getApiIdentity(req, res, config));
-  app.post("/api/genie/chat/start", genieLimiter, (req, res) => startChat(req, res, config));
+  // Every Genie route names its Agent, which must be one the caller may open.
+  app.post("/api/agents/:agentId/chat/start", genieLimiter, (req, res) => startChat(req, res, config));
   app.post(
-    "/api/genie/chat/conversations/:conversationId/messages",
+    "/api/agents/:agentId/chat/conversations/:conversationId/messages",
     genieLimiter,
     (req, res) => continueChat(req, res, config),
   );
   app.get(
-    "/api/genie/chat/conversations/:conversationId/messages/:messageId",
+    "/api/agents/:agentId/chat/conversations/:conversationId/messages/:messageId",
     genieLimiter,
     (req, res) => getChatMessage(req, res, config),
   );
   app.get(
-    "/api/genie/chat/conversations/:conversationId/messages/:messageId/attachments/:attachmentId/query-result",
+    "/api/agents/:agentId/chat/conversations/:conversationId/messages/:messageId/attachments/:attachmentId/query-result",
     genieLimiter,
     (req, res) => getQueryResult(req, res, config),
   );
   app.get(
-    "/api/genie/chat/conversations/:conversationId/messages/:messageId/attachments/:attachmentId/visualization",
+    "/api/agents/:agentId/chat/conversations/:conversationId/messages/:messageId/attachments/:attachmentId/visualization",
     genieLimiter,
     (req, res) => getVisualization(req, res, config),
   );
-  app.post("/api/genie/agent/responses", genieLimiter, (req, res) => streamAgentResponse(req, res, config));
+  app.post("/api/agents/:agentId/research/responses", genieLimiter, (req, res) => streamAgentResponse(req, res, config));
   app.get(
-    "/api/genie/agent/conversations/:conversationId/items",
+    "/api/agents/:agentId/research/conversations/:conversationId/items",
     genieLimiter,
     (req, res) => listAgentItems(req, res, config),
   );
@@ -136,8 +138,9 @@ function applyCors(req: Request, res: Response, next: NextFunction, current: Bro
 async function connectCaller(req: Request, res: Response, current: BrokerConfig): Promise<void> {
   try {
     const caller = await requireCaller(req, current);
-    audit("session.connected", caller, current, requestId(req), {});
-    res.json(callerSummary(caller, current));
+    const agents = await resolveAgents(current, caller.identityClaim, caller.accessToken);
+    audit("session.connected", caller, null, requestId(req), { agentCount: String(agents.length) });
+    res.json({ ...callerSummary(caller, current), agents });
   } catch (error) {
     sendApiError(res, error);
   }
@@ -160,19 +163,22 @@ function callerSummary(caller: CallerContext, current: BrokerConfig): Record<str
       displayName: caller.executionDisplayName,
     },
     dataScope: dataScope(caller, current),
+    // The X-Page links to Agents from this, so it needs no workspace config of its own.
+    workspaceUrl: workspaceUrl(current, ""),
   };
 }
 
 async function startChat(req: Request, res: Response, current: BrokerConfig): Promise<void> {
   try {
     const caller = await requireCaller(req, current);
+    const agentId = await requireAgent(req, caller, current);
     const content = parsePrompt(req.body?.content);
-    audit("chat.start", caller, current, requestId(req), {});
+    audit("chat.start", caller, agentId, requestId(req), {});
     await proxyJson(
       res,
       caller,
       current,
-      `/api/2.0/genie/spaces/${current.genieAgentId}/start-conversation`,
+      `/api/2.0/genie/spaces/${agentId}/start-conversation`,
       {
         method: "POST",
         body: JSON.stringify({ content, enable_visualization: req.body?.enableVisualization !== false }),
@@ -180,7 +186,7 @@ async function startChat(req: Request, res: Response, current: BrokerConfig): Pr
       (payload) => {
         const conversationId = startedConversationId(payload);
         if (!conversationId) throw new ApiError("genie_missing_conversation", 502);
-        return { ...payload, conversation_ticket: issueConversationTicket(conversationId, ticketScope(caller, current)) };
+        return { ...payload, conversation_ticket: issueConversationTicket(conversationId, ticketScope(caller, agentId, current)) };
       },
     );
   } catch (error) {
@@ -191,14 +197,15 @@ async function startChat(req: Request, res: Response, current: BrokerConfig): Pr
 async function continueChat(req: Request, res: Response, current: BrokerConfig): Promise<void> {
   try {
     const caller = await requireCaller(req, current);
-    const conversationId = requireConversation(req, req.params.conversationId, caller, current);
+    const agentId = await requireAgent(req, caller, current);
+    const conversationId = requireConversation(req, req.params.conversationId, caller, agentId, current);
     const content = parsePrompt(req.body?.content);
-    audit("chat.continue", caller, current, requestId(req), { conversationId });
+    audit("chat.continue", caller, agentId, requestId(req), { conversationId });
     await proxyJson(
       res,
       caller,
       current,
-      `/api/2.0/genie/spaces/${current.genieAgentId}/conversations/${conversationId}/messages`,
+      `/api/2.0/genie/spaces/${agentId}/conversations/${conversationId}/messages`,
       {
         method: "POST",
         body: JSON.stringify({ content, enable_visualization: req.body?.enableVisualization !== false }),
@@ -212,22 +219,23 @@ async function continueChat(req: Request, res: Response, current: BrokerConfig):
 async function getChatMessage(req: Request, res: Response, current: BrokerConfig): Promise<void> {
   try {
     const caller = await requireCaller(req, current);
-    const conversationId = requireConversation(req, req.params.conversationId, caller, current);
+    const agentId = await requireAgent(req, caller, current);
+    const conversationId = requireConversation(req, req.params.conversationId, caller, agentId, current);
     const messageId = parseIdentifier(req.params.messageId, "message_id");
     const correlationId = requestId(req);
-    audit("chat.message.read", caller, current, correlationId, { conversationId, messageId });
+    audit("chat.message.read", caller, agentId, correlationId, { conversationId, messageId });
     await proxyJson(
       res,
       caller,
       current,
-      `/api/2.0/genie/spaces/${current.genieAgentId}/conversations/${conversationId}/messages/${messageId}`,
+      `/api/2.0/genie/spaces/${agentId}/conversations/${conversationId}/messages/${messageId}`,
       {},
       (payload) => {
         // Query history names only the service principal. Logging the statement
         // IDs once per finished message lets audits join them to the Veeva user.
         const statementIds = completedStatementIds(payload);
         if (statementIds.length) {
-          audit("chat.statements", caller, current, correlationId, {
+          audit("chat.statements", caller, agentId, correlationId, {
             conversationId,
             messageId,
             statementIds: statementIds.join(","),
@@ -244,13 +252,14 @@ async function getChatMessage(req: Request, res: Response, current: BrokerConfig
 async function getQueryResult(req: Request, res: Response, current: BrokerConfig): Promise<void> {
   try {
     const caller = await requireCaller(req, current);
-    const ids = parseMessageAttachmentIds(req, caller, current);
-    audit("chat.query_result.read", caller, current, requestId(req), ids);
+    const agentId = await requireAgent(req, caller, current);
+    const ids = parseMessageAttachmentIds(req, caller, agentId, current);
+    audit("chat.query_result.read", caller, agentId, requestId(req), ids);
     await proxyJson(
       res,
       caller,
       current,
-      `/api/2.0/genie/spaces/${current.genieAgentId}/conversations/${ids.conversationId}/messages/${ids.messageId}/attachments/${ids.attachmentId}/query-result`,
+      `/api/2.0/genie/spaces/${agentId}/conversations/${ids.conversationId}/messages/${ids.messageId}/attachments/${ids.attachmentId}/query-result`,
     );
   } catch (error) {
     sendApiError(res, error);
@@ -260,9 +269,10 @@ async function getQueryResult(req: Request, res: Response, current: BrokerConfig
 async function getVisualization(req: Request, res: Response, current: BrokerConfig): Promise<void> {
   try {
     const caller = await requireCaller(req, current);
-    const ids = parseMessageAttachmentIds(req, caller, current);
-    audit("chat.visualization.read", caller, current, requestId(req), ids);
-    const name = `spaces/${current.genieAgentId}/conversations/${ids.conversationId}/messages/${ids.messageId}/attachments/${ids.attachmentId}`;
+    const agentId = await requireAgent(req, caller, current);
+    const ids = parseMessageAttachmentIds(req, caller, agentId, current);
+    audit("chat.visualization.read", caller, agentId, requestId(req), ids);
+    const name = `spaces/${agentId}/conversations/${ids.conversationId}/messages/${ids.messageId}/attachments/${ids.attachmentId}`;
     const upstream = await databricksFetch(
       workspaceUrl(current, `/api/2.0/genie/${name}/download-visualization`),
       caller.accessToken,
@@ -292,15 +302,16 @@ async function getVisualization(req: Request, res: Response, current: BrokerConf
 async function listAgentItems(req: Request, res: Response, current: BrokerConfig): Promise<void> {
   try {
     const caller = await requireCaller(req, current);
-    const conversationId = requireConversation(req, req.params.conversationId, caller, current);
+    const agentId = await requireAgent(req, caller, current);
+    const conversationId = requireConversation(req, req.params.conversationId, caller, agentId, current);
     const query = new URLSearchParams({ limit: "100", order: "asc" });
     if (typeof req.query.after === "string" && req.query.after) query.set("after", parseIdentifier(req.query.after, "after"));
-    audit("agent.items.read", caller, current, requestId(req), { conversationId });
+    audit("agent.items.read", caller, agentId, requestId(req), { conversationId });
     await proxyJson(
       res,
       caller,
       current,
-      `/api/2.0/genie/agents/${current.genieAgentId}/conversations/${conversationId}/items?${query}`,
+      `/api/2.0/genie/agents/${agentId}/conversations/${conversationId}/items?${query}`,
     );
   } catch (error) {
     sendApiError(res, error);
@@ -310,17 +321,18 @@ async function listAgentItems(req: Request, res: Response, current: BrokerConfig
 async function streamAgentResponse(req: Request, res: Response, current: BrokerConfig): Promise<void> {
   try {
     const caller = await requireCaller(req, current);
+    const agentId = await requireAgent(req, caller, current);
     const content = parsePrompt(req.body?.content);
     const conversationId = req.body?.conversationId == null
       ? undefined
-      : requireConversation(req, req.body.conversationId, caller, current);
-    audit("agent.response.create", caller, current, requestId(req), { ...(conversationId ? { conversationId } : {}) });
+      : requireConversation(req, req.body.conversationId, caller, agentId, current);
+    audit("agent.response.create", caller, agentId, requestId(req), { ...(conversationId ? { conversationId } : {}) });
     const controller = new AbortController();
     res.on("close", () => {
       if (!res.writableEnded) controller.abort();
     });
     const upstream = await databricksFetch(
-      workspaceUrl(current, `/api/2.0/genie/agents/${current.genieAgentId}/responses`),
+      workspaceUrl(current, `/api/2.0/genie/agents/${agentId}/responses`),
       caller.accessToken,
       {
         method: "POST",
@@ -355,7 +367,7 @@ async function streamAgentResponse(req: Request, res: Response, current: BrokerC
       }
     } else {
       const decoder = new TextDecoder();
-      const injector = conversationTicketInjector((id) => issueConversationTicket(id, ticketScope(caller, current)));
+      const injector = conversationTicketInjector((id) => issueConversationTicket(id, ticketScope(caller, agentId, current)));
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -444,30 +456,50 @@ function parseIdentifier(value: unknown, name: string): string {
   return encodeURIComponent(value);
 }
 
-function parseMessageAttachmentIds(req: Request, caller: CallerContext, current: BrokerConfig): {
+function parseMessageAttachmentIds(req: Request, caller: CallerContext, agentId: string, current: BrokerConfig): {
   conversationId: string;
   messageId: string;
   attachmentId: string;
 } {
   return {
-    conversationId: requireConversation(req, req.params.conversationId, caller, current),
+    conversationId: requireConversation(req, req.params.conversationId, caller, agentId, current),
     messageId: parseIdentifier(req.params.messageId, "message_id"),
     attachmentId: parseIdentifier(req.params.attachmentId, "attachment_id"),
   };
+}
+
+// The X-Page lists only the caller's Agents, but the broker is what enforces
+// it: a request for any other Agent is refused. The service principal can run
+// every Agent, so this check is the gate.
+async function requireAgent(req: Request, caller: CallerContext, current: BrokerConfig): Promise<string> {
+  const agentId = parseIdentifier(req.params.agentId, "agent_id");
+  if (!await isAgentEntitled(current, caller.identityClaim, caller.accessToken, agentId)) {
+    console.warn(JSON.stringify({
+      event: "security.agent_rejected",
+      timestamp: new Date().toISOString(),
+      correlationId: requestId(req),
+      endUser: caller.identityClaim,
+      genieAgentId: agentId,
+    }));
+    throw new ApiError("agent_not_entitled", 403);
+  }
+  return agentId;
 }
 
 function requireConversation(
   req: Request,
   value: unknown,
   caller: CallerContext,
+  agentId: string,
   current: BrokerConfig,
 ): string {
   const conversationId = parseIdentifier(value, "conversation_id");
-  if (!hasConversationTicket(req.header("X-Conversation-Ticket"), conversationId, ticketScope(caller, current))) {
+  if (!hasConversationTicket(req.header("X-Conversation-Ticket"), conversationId, ticketScope(caller, agentId, current))) {
     console.warn(JSON.stringify({
       event: "security.conversation_rejected",
       timestamp: new Date().toISOString(),
       endUser: caller.identityClaim,
+      genieAgentId: agentId,
       conversationId,
     }));
     throw new ApiError("conversation_not_owned", 403);
@@ -475,8 +507,9 @@ function requireConversation(
   return conversationId;
 }
 
-function ticketScope(caller: CallerContext, current: BrokerConfig): TicketScope {
-  return { genieAgentId: current.genieAgentId, identityClaim: caller.identityClaim, secret: current.stateSecret };
+// Tickets name the Agent, so a conversation cannot be replayed on another one.
+function ticketScope(caller: CallerContext, agentId: string, current: BrokerConfig): TicketScope {
+  return { genieAgentId: agentId, identityClaim: caller.identityClaim, secret: current.stateSecret };
 }
 
 function dataScope(caller: CallerContext, current: BrokerConfig): { mode: "identity_claim"; claimName: string; identityClaim: string } {
@@ -507,7 +540,7 @@ function requestId(req: Request): string {
 function audit(
   action: string,
   caller: CallerContext,
-  current: BrokerConfig,
+  agentId: string | null,
   correlationId: string,
   resource: Record<string, string>,
 ): void {
@@ -518,7 +551,7 @@ function audit(
     correlationId,
     endUser: caller.identityClaim,
     databricksPrincipal: caller.executionApplicationId,
-    genieAgentId: current.genieAgentId,
+    genieAgentId: agentId,
     resource,
   }));
 }

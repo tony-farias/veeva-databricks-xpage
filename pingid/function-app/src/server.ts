@@ -7,7 +7,9 @@ createBrokerApp(config).listen(config.port, () => {
   console.log(JSON.stringify({
     event: "broker.started",
     authorizationMode: "service_principal",
-    genieAgentId: config.genieAgentId,
+    ...(config.agentSource.kind === "fixed"
+      ? { genieAgentId: config.agentSource.agentId }
+      : { agentDirectoryView: config.agentSource.view }),
     servicePrincipal: config.servicePrincipalClientId,
     identityClaimName: config.identityClaimName,
     port: config.port,

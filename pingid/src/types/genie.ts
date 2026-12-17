@@ -14,18 +14,30 @@ export interface DataScope {
   identityClaim: string;
 }
 
-// Returned by the broker's connect call. It is informational only: there is no
-// session token, and every later call carries the Ping bearer token again.
+// A Genie Agent this user may open. The title and description come from the
+// Genie space; which Agents appear comes from the user's Veeva territories.
+export interface GenieAgent {
+  id: string;
+  title: string;
+  description: string | null;
+}
+
+// Returned by the broker's connect call. There is no session token: every later
+// call carries the Ping bearer token again, and the broker checks the Agent.
 export interface BrokerSession {
   authorizationMode: "service_principal";
   user: BrokerUser;
   executionIdentity: ExecutionIdentity;
   dataScope: DataScope;
+  agents: GenieAgent[];
+  // Base URL of the broker's workspace, for the "Open in Databricks" link.
+  workspaceUrl?: string;
 }
 
-// The broker binds each Genie conversation to the identity claim that started
-// it. Every follow-up call must present the ticket it issued.
+// The broker binds each Genie conversation to the Agent and identity claim that
+// started it. Every follow-up call must present the ticket it issued.
 export interface ConversationHandle {
+  agentId: string;
   id: string;
   ticket: string;
 }

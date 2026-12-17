@@ -1,6 +1,12 @@
+// Which Genie Agents a caller may open: one fixed Agent for everyone, or the
+// rows a claim-scoped directory view returns for that caller's identity claim.
+export type AgentSource =
+  | { kind: "fixed"; agentId: string }
+  | { kind: "directory"; view: string; warehouseId: string };
+
 export interface BrokerConfig {
   workspaceHost: string;
-  genieAgentId: string;
+  agentSource: AgentSource;
   identityClaimName: string;
   servicePrincipalClientId: string;
   servicePrincipalClientSecret: string;
@@ -17,8 +23,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): BrokerConfig {
   const workspaceHost = normalizeHost(required(env, "DBX_WORKSPACE_HOST"));
   if (!/^[a-z0-9.-]+$/i.test(workspaceHost)) throw new Error("DBX_WORKSPACE_HOST is invalid");
 
-  const genieAgentId = required(env, "DBX_GENIE_AGENT_ID");
-  if (!/^[a-z0-9_-]{8,128}$/i.test(genieAgentId)) throw new Error("DBX_GENIE_AGENT_ID is invalid");
+  const agentSource = parseAgentSource(env);
 
   // Name of the claim in the Ping Federate bearer token that holds the end
   // user's identity. Ping puts the user identifier in the standard `sub`
@@ -53,7 +58,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): BrokerConfig {
 
   return {
     workspaceHost,
-    genieAgentId,
+    agentSource,
     identityClaimName,
     servicePrincipalClientId,
     servicePrincipalClientSecret,
@@ -65,6 +70,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): BrokerConfig {
     allowVeevaParentOrigins,
     port,
   };
+}
+
+function parseAgentSource(env: NodeJS.ProcessEnv): AgentSource {
+  const agentId = env.DBX_GENIE_AGENT_ID?.trim();
+  const view = env.GENIE_AGENT_DIRECTORY_VIEW?.trim();
+  if (agentId && view) throw new Error("Set DBX_GENIE_AGENT_ID or GENIE_AGENT_DIRECTORY_VIEW, not both");
+  if (agentId) {
+    if (!/^[a-z0-9_-]{8,128}$/i.test(agentId)) throw new Error("DBX_GENIE_AGENT_ID is invalid");
+    return { kind: "fixed", agentId };
+  }
+  if (!view) throw new Error("DBX_GENIE_AGENT_ID or GENIE_AGENT_DIRECTORY_VIEW is required");
+  // The view name is interpolated into SQL, so accept only a plain three-part name.
+  if (!/^[a-z0-9_]+\.[a-z0-9_]+\.[a-z0-9_]+$/i.test(view)) {
+    throw new Error("GENIE_AGENT_DIRECTORY_VIEW must be catalog.schema.view");
+  }
+  const warehouseId = required(env, "DBX_WAREHOUSE_ID");
+  if (!/^[a-z0-9]{8,64}$/i.test(warehouseId)) throw new Error("DBX_WAREHOUSE_ID is invalid");
+  return { kind: "directory", view, warehouseId };
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {

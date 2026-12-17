@@ -2,15 +2,10 @@ import type { GenieXPageConfig, ResolvedGenieXPageConfig } from "../types/config
 import { hasInjectedAccessToken } from "./pingToken";
 
 const defaults: ResolvedGenieXPageConfig = {
-  workspaceHost: "",
-  workspaceOrgId: "",
-  genieAgentId: "",
   authBrokerBaseUrl: "",
   ssoAuthIdentifier: "",
   ssoProviderName: "",
   defaultMode: "chat",
-  displayName: "NSCLC RWE · HEOR Cohort Explorer",
-  contextLabel: "Synthetic clinical data · rows scoped to your Ping identity (sub)",
 };
 
 export function getConfig(): ResolvedGenieXPageConfig {
@@ -18,7 +13,6 @@ export function getConfig(): ResolvedGenieXPageConfig {
   return {
     ...defaults,
     ...supplied,
-    workspaceHost: normalizeHost(supplied.workspaceHost ?? defaults.workspaceHost),
     authBrokerBaseUrl: (supplied.authBrokerBaseUrl ?? "").replace(/\/$/, ""),
     ssoAuthIdentifier: (supplied.ssoAuthIdentifier ?? "").trim(),
     ssoProviderName: (supplied.ssoProviderName ?? "").trim(),
@@ -27,9 +21,6 @@ export function getConfig(): ResolvedGenieXPageConfig {
 
 export function configProblems(config: ResolvedGenieXPageConfig): string[] {
   const problems: string[] = [];
-  if (!config.workspaceHost) problems.push("workspaceHost is missing");
-  if (!config.workspaceOrgId) problems.push("workspaceOrgId is missing");
-  if (!config.genieAgentId) problems.push("genieAgentId is missing");
   if (!isUsableBrokerUrl(config.authBrokerBaseUrl)) {
     problems.push("authBrokerBaseUrl is missing or still contains REPLACE-ME");
   }
@@ -41,13 +32,11 @@ export function configProblems(config: ResolvedGenieXPageConfig): string[] {
   return problems;
 }
 
-export function genieWorkspaceUrl(config: ResolvedGenieXPageConfig): string {
-  const query = new URLSearchParams({ o: config.workspaceOrgId });
-  return `https://${config.workspaceHost}/genie/rooms/${encodeURIComponent(config.genieAgentId)}?${query}`;
-}
-
-function normalizeHost(value: string): string {
-  return value.trim().replace(/^https?:\/\//, "").replace(/\/$/, "");
+// The broker reports its workspace, so the X-Page needs no workspace config.
+// An Azure Databricks host names exactly one workspace, so no ?o= is needed.
+export function genieWorkspaceUrl(workspaceUrl: string | undefined, agentId: string): string | null {
+  if (!workspaceUrl || !/^https:\/\//.test(workspaceUrl)) return null;
+  return `${workspaceUrl.replace(/\/$/, "")}/genie/rooms/${encodeURIComponent(agentId)}`;
 }
 
 function isConfigured(value: string): boolean {

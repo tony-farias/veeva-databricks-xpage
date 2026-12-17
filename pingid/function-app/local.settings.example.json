@@ -5,15 +5,17 @@
     "AzureWebJobsStorage": "UseDevelopmentStorage=true",
     "BROKER_FUNCTION_AUTH_LEVEL": "function",
     "DBX_WORKSPACE_HOST": "<workspace-host>.azuredatabricks.net",
-    "DBX_GENIE_AGENT_ID": "<genie-space-id>",
+    "GENIE_AGENT_DIRECTORY_VIEW": "<catalog>.genie_access.my_genie_agents",
+    "DBX_WAREHOUSE_ID": "<sql-warehouse-id>",
     "DBX_SP_CLIENT_ID": "<service-principal-application-id>",
     "DBX_SP_CLIENT_SECRET": "<service-principal-oauth-secret>",
     "DBX_SP_DISPLAY_NAME": "veeva-xpage-genie-shared",
-    "DBX_SP_OAUTH_SCOPE": "all-apis",
-    "IDENTITY_CLAIM_NAME": "sub",
+    "DBX_SP_OAUTH_SCOPE": "genie sql",
+    "IDENTITY_CLAIM_NAME": "email",
     "STATE_ENCRYPTION_SECRET": "<at least 32 random bytes, e.g. openssl rand -base64 48>",
     "ALLOWED_PARENT_ORIGINS": "https://your-gateway-origin.example.com",
     "ALLOW_OPAQUE_PARENT_ORIGIN": "false",
-    "ALLOW_VEEVA_PARENT_ORIGINS": "false"
+    "ALLOW_VEEVA_PARENT_ORIGINS": "false",
+    "BROKER_FUNCTION_ROUTE_PREFIX": ""
   }
 }

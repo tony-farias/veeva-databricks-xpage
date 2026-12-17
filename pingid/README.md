@@ -58,7 +58,7 @@ The X-Page calls Kong the same way MyInsights dashboards already do:
 - Route all `/api/*` paths to the broker and validate the Ping JWT on every one of them.
 - Pass `Authorization` and `X-Conversation-Ticket` through unchanged.
 - No CORS policy is needed for `ds.request` callers.
-- Allow at least 300 s upstream read time for `POST /api/genie/agent/responses` (Agent mode).
+- Allow at least 300 s upstream read time for `POST /api/agents/{agentId}/research/responses` (Agent mode).
 - When the broker runs on Azure Functions with the default function-level auth, add the function key to every upstream request as the `x-functions-key` header.
 
 ## Configured demo resources
@@ -76,20 +76,30 @@ This variant's broker is **not deployed**; `public/xpage-config.js` ships with `
 
 ## Repointing to another workspace, Genie Agent, or claim name
 
-Nothing is hard-coded in source. There are two config files because there are two deployables, and the split is deliberate: **the browser file must never contain a secret.** The broker runs on App Service or a container (`broker/Dockerfile`) or on an Azure Function App (`broker/host.json`, see [Host on Azure Functions](broker/README.md#host-on-azure-functions)).
+Nothing is hard-coded in source. There are two config files because there are two deployables, and the split is deliberate: **the browser file must never contain a secret.** The broker runs on App Service or a container (`function-app/Dockerfile`) or on an Azure Function App (`function-app/host.json`, see [Host on Azure Functions](function-app/README.md#host-on-azure-functions)).
 
 | What to change | Browser — `public/xpage-config.js` | Broker — `.env` locally, or App Service / Function App settings |
 | --- | --- | --- |
-| Workspace | `workspaceHost`, `workspaceOrgId` | `DBX_WORKSPACE_HOST` |
-| Genie Agent | `genieAgentId` | `DBX_GENIE_AGENT_ID` |
+| Workspace | — | `DBX_WORKSPACE_HOST` (the broker reports it to the X-Page for the "Open in Databricks" link) |
+| Genie Agents each user may open | — | `GENIE_AGENT_DIRECTORY_VIEW` and `DBX_WAREHOUSE_ID` (the picker), or `DBX_GENIE_AGENT_ID` (one Agent for everyone); never both |
 | Kong route to the broker | `authBrokerBaseUrl` | — |
 | SSO provider for `getSSOAccessToken` | `ssoAuthIdentifier`, `ssoProviderName` | — |
 | Identity claim name | — | `IDENTITY_CLAIM_NAME` (default `sub`) |
 | Browser-caller origin allowlist (local `fetch` only) | — | `ALLOWED_PARENT_ORIGINS` |
 | Function key required (Azure Functions only) | — | `BROKER_FUNCTION_AUTH_LEVEL` (default `function`) |
-| Header and context labels (cosmetic) | `displayName`, `contextLabel` | — |
 
-`workspaceHost` / `DBX_WORKSPACE_HOST` and `genieAgentId` / `DBX_GENIE_AGENT_ID` must match across the two files. Only the broker file holds secrets (`DBX_SP_CLIENT_SECRET`, and `STATE_ENCRYPTION_SECRET`, which signs conversation tickets); never place those in `public/xpage-config.js`.
+The X-Page names no workspace and no Agent, so nothing has to be kept in step across the two files: the broker reports its workspace and lists the Agents each user may open, titled by their Genie spaces. Only the broker file holds secrets (`DBX_SP_CLIENT_SECRET`, and `STATE_ENCRYPTION_SECRET`, which signs conversation tickets); never place those in `public/xpage-config.js`.
+
+## Genie Agent picker by Veeva territory
+
+With `GENIE_AGENT_DIRECTORY_VIEW` set, each user sees only the Genie Agents mapped to their active Vault CRM territories:
+
+1. On connect (`POST /api/session`), the broker reads the directory view with the user's claim-bearing token, through the SQL Statement Execution API on `DBX_WAREHOUSE_ID`. The view filters on `current_oauth_custom_identity_claim()`, so it returns only that user's Agents.
+2. The broker titles each Agent from its Genie space and leaves out any the service principal cannot open. The X-Page shows a picker for several Agents, opens a single Agent directly, and explains when there is none.
+3. Every Genie route names its Agent (`/api/agents/{agentId}/chat/...` and `/api/agents/{agentId}/research/...`). The broker refuses any other Agent with `403 agent_not_entitled`. This is the gate: the service principal can run every Agent. The broker keeps no session, so it caches each user's Agents for 5 minutes per instance and reads the view again on a miss.
+4. Conversation tickets name the Agent, so a conversation cannot be replayed on another Agent.
+
+Set `IDENTITY_CLAIM_NAME=email` to identify users by the Ping `email` claim, which the view matches against Vault CRM's `user__sys.email__sys`. The directory lookup is SQL, so set `DBX_SP_OAUTH_SCOPE=genie sql`; the service principal's OAuth secret must allow read and write for both (`all-apis` does). Build the mapping table and the view with `ops/territory_agent_directory.py`, a Databricks notebook.
 
 ## Row scoping with identity claims
 
@@ -124,7 +134,7 @@ Choose this variant when reps are authenticated through Ping Federate and a gate
 
 The broker trusts Kong to authenticate the Ping bearer token. It must therefore be reachable only through Kong — not directly from the public internet — because it does not re-verify the token signature, issuer, or audience. The identity claim is derived only from the forwarded token, never from other browser input. The service-principal secret controls both Databricks access and, through the claim, row access; keep it in a secret manager and rotate it.
 
-If you prefer the broker to verify the Ping token itself (issuer, audience, signature via Ping's JWKS) rather than trust Kong, that is a localized change in `broker/src/pingIdentity.ts` — add JWKS-based verification before reading the claim.
+If you prefer the broker to verify the Ping token itself (issuer, audience, signature via Ping's JWKS) rather than trust Kong, that is a localized change in `function-app/src/pingIdentity.ts` — add JWKS-based verification before reading the claim.
 
 ## References
 
